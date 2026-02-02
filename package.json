@@ -1,0 +1,17 @@
+{
+  "name": "scraper-service",
+  "version": "1.0.0",
+  "description": "Generalized web scraping microservice with Crawl4AI and Convex",
+  "private": true,
+  "scripts": {
+    "dev": "convex dev",
+    "deploy": "convex deploy",
+    "codegen": "convex codegen"
+  },
+  "dependencies": {
+    "convex": "^1.21.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

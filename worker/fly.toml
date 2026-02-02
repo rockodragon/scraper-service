@@ -1,0 +1,34 @@
+# Fly.io configuration for scraper worker
+# Deploy with: fly deploy
+
+app = "scraper-worker"
+primary_region = "lax"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  POLL_INTERVAL = "5"
+  BATCH_SIZE = "3"
+  LLM_PROVIDER = "cloudflare"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1
+
+# Secrets to set (via fly secrets set):
+# CONVEX_HTTP_URL=https://your-app.convex.site
+# WORKER_SECRET=your-secret
+# CLOUDFLARE_ACCOUNT_ID=your-account-id
+# CLOUDFLARE_API_TOKEN=your-api-token
+# (or OPENAI_API_KEY if using OpenAI)
