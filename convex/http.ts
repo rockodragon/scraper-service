@@ -1,7 +1,11 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
+import type { ActionCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+
+// Type declaration for Convex environment variables
+declare const process: { env: Record<string, string | undefined> };
 
 const http = httpRouter();
 
@@ -34,9 +38,7 @@ function errorResponse(message: string, status = 400) {
 // ============================================
 
 async function authenticateRequest(
-  ctx: {
-    runQuery: (typeof import("./_generated/server").QueryCtx)["runQuery"];
-  },
+  ctx: Pick<ActionCtx, "runQuery">,
   request: Request,
 ): Promise<{ apiKey: { _id: Id<"apiKeys"> } } | { error: Response }> {
   const authHeader = request.headers.get("Authorization");
@@ -254,7 +256,11 @@ http.route({
         limit,
       });
 
-      // Try to claim jobs
+      if (jobs.length === 0) {
+        return jsonResponse({ jobs: [] });
+      }
+
+      // Claim jobs
       const claimed = [];
       for (const job of jobs) {
         const result = await ctx.runMutation(internal.scraper.claimJob, {
@@ -309,17 +315,32 @@ http.route({
     }
 
     try {
-      await ctx.runMutation(internal.scraper.saveResult, {
+      // Build args, filtering out null/undefined for optional fields
+      const args: {
+        jobId: Id<"scrapeJobs">;
+        data: string;
+        pagesFetched: number;
+        durationMs: number;
+        rawMarkdown?: string;
+        tokensUsed?: number;
+        llmModel?: string;
+        error?: string;
+        errorStack?: string;
+      } = {
         jobId: body.job_id as Id<"scrapeJobs">,
         data: JSON.stringify(body.data || {}),
-        rawMarkdown: body.raw_markdown,
         pagesFetched: body.pages_fetched || 0,
-        tokensUsed: body.tokens_used,
         durationMs: body.duration_ms || 0,
-        llmModel: body.llm_model,
-        error: body.error,
-        errorStack: body.error_stack,
-      });
+      };
+
+      // Only include optional fields if they have values
+      if (body.raw_markdown) args.rawMarkdown = body.raw_markdown;
+      if (body.tokens_used != null) args.tokensUsed = body.tokens_used;
+      if (body.llm_model) args.llmModel = body.llm_model;
+      if (body.error) args.error = body.error;
+      if (body.error_stack) args.errorStack = body.error_stack;
+
+      await ctx.runMutation(internal.scraper.saveResult, args);
 
       return jsonResponse({ success: true });
     } catch (error) {
@@ -363,6 +384,29 @@ http.route({
     } catch (error) {
       console.error("Failed to requeue job:", error);
       return errorResponse("Failed to requeue job", 500);
+    }
+  }),
+});
+
+// POST /api/worker/recover - Worker endpoint to recover stale jobs
+http.route({
+  path: "/api/worker/recover",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    // Worker authentication
+    const workerSecret = request.headers.get("X-Worker-Secret");
+    const expectedSecret = process.env.WORKER_SECRET;
+
+    if (!expectedSecret || workerSecret !== expectedSecret) {
+      return errorResponse("Unauthorized", 401);
+    }
+
+    try {
+      const result = await ctx.runMutation(internal.scraper.resetStaleJobs, {});
+      return jsonResponse(result);
+    } catch (error) {
+      console.error("Failed to recover stale jobs:", error);
+      return errorResponse("Failed to recover stale jobs", 500);
     }
   }),
 });

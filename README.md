@@ -46,14 +46,14 @@ A generalized web scraping microservice powered by [Crawl4AI](https://github.com
 
 ```bash
 cd scraper-service
-npm install
-npx convex dev  # or `npx convex deploy` for production
+bun install
+bun convex dev  # or `bun convex deploy` for production
 ```
 
 ### 2. Create an API Key
 
 ```bash
-npx convex run scraper:createApiKey '{"name": "wonderwall"}'
+bun convex run scraper:createApiKey '{"name": "wonderwall"}'
 # Returns: { id: "...", key: "sk_abc123..." }
 ```
 
@@ -62,7 +62,7 @@ npx convex run scraper:createApiKey '{"name": "wonderwall"}'
 Create `.env` in the worker directory:
 
 ```bash
-CONVEX_HTTP_URL=https://your-app.convex.site
+CONVEX_HTTP_URL=https://successful-mandrill-388.convex.site
 WORKER_SECRET=your-secret-here
 
 # Cloudflare AI (recommended)
@@ -78,7 +78,7 @@ CLOUDFLARE_API_TOKEN=your-api-token
 Also set `WORKER_SECRET` in Convex:
 
 ```bash
-npx convex env set WORKER_SECRET your-secret-here
+bun convex env set WORKER_SECRET your-secret-here
 ```
 
 ### 4. Deploy Worker to Fly.io
@@ -86,7 +86,7 @@ npx convex env set WORKER_SECRET your-secret-here
 ```bash
 cd worker
 fly launch  # First time only
-fly secrets set CONVEX_HTTP_URL=https://your-app.convex.site
+fly secrets set CONVEX_HTTP_URL=https://successful-mandrill-388.convex.site
 fly secrets set WORKER_SECRET=your-secret-here
 fly secrets set CLOUDFLARE_ACCOUNT_ID=your-account-id
 fly secrets set CLOUDFLARE_API_TOKEN=your-api-token
@@ -97,7 +97,7 @@ fly deploy
 
 ```bash
 # Submit a job
-curl -X POST https://your-app.convex.site/api/scrape \
+curl -X POST https://successful-mandrill-388.convex.site/api/scrape \
   -H "Authorization: Bearer sk_abc123..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -123,7 +123,7 @@ curl -X POST https://your-app.convex.site/api/scrape \
 # Response: { "job_id": "abc123", "status": "queued" }
 
 # Check status
-curl https://your-app.convex.site/api/job/abc123 \
+curl https://successful-mandrill-388.convex.site/api/job/abc123 \
   -H "Authorization: Bearer sk_abc123..."
 ```
 
@@ -191,6 +191,54 @@ Get queue statistics.
 ### GET /api/usage
 
 Get usage statistics for your API key.
+
+## Bot Protection Detection
+
+The scraper automatically detects when a page has bot protection (CAPTCHA, Cloudflare, access denied, etc.) and includes detection info in the response:
+
+```json
+{
+  "result": {
+    "your_extracted_data": "...",
+    "_botProtection": {
+      "detected": true,
+      "type": "cloudflare",
+      "confidence": "high",
+      "indicators": [
+        "pattern:cloudflare",
+        "pattern:checking your browser",
+        "navigation_timeout"
+      ]
+    }
+  }
+}
+```
+
+**Detection Types:**
+- `cloudflare` - Cloudflare protection
+- `captcha` - CAPTCHA challenge
+- `access_denied` - Access denied/blocked
+- `bot_detection` - Generic bot detection
+- `unknown` - Unknown protection type
+
+**Confidence Levels:**
+- `high` - Multiple strong indicators detected
+- `medium` - Some indicators detected
+- `low` - Weak indicators
+- `none` - No protection detected
+
+**Common Indicators:**
+- `navigation_timeout` - Page navigation timed out
+- `navigation_blocked` - Navigation was blocked
+- `empty_or_minimal_content` - Page returned little/no content
+- `pattern:captcha` - CAPTCHA text detected
+- `pattern:cloudflare` - Cloudflare markers detected
+- `pattern:access denied` - Access denied text
+
+When bot protection is detected, you may need to:
+1. Use a residential proxy service
+2. Use a commercial scraping API (ScrapingBee, Bright Data)
+3. Check if the site has a public API
 
 ## Schema Examples
 
@@ -401,6 +449,79 @@ llm_config = LLMConfig(
     model="llama2",
     base_url="http://localhost:11434",
 )
+```
+
+## Performance Tips
+
+1. **Use `domcontentloaded`** instead of `networkidle` for faster scrapes:
+   ```json
+   { "options": { "waitFor": "domcontentloaded" } }
+   ```
+
+2. **Reduce delay** for mostly-static pages (default is 1000ms):
+   ```json
+   { "options": { "delay": 500 } }
+   ```
+
+3. **Increase timeout** for slow sites (default is 60s):
+   ```json
+   { "options": { "timeout": 90000 } }
+   ```
+
+## Troubleshooting
+
+### Jobs stuck in "processing"
+
+Jobs may get stuck if the worker crashes or restarts mid-job. Reset them:
+```bash
+npx convex run --prod scraper:resetStaleJobs
+```
+
+### Empty results
+
+1. Check if `_botProtection.detected` is true - the site is blocking bots
+2. Increase timeout - the page may need longer to load
+3. Check the `raw_markdown` field - maybe the content structure changed
+
+### Worker not picking up jobs
+
+1. Check worker logs: `fly logs -a scraper-service-worker`
+2. Verify WORKER_SECRET matches in both Convex and Fly.io
+3. Restart the worker: `fly machines restart -a scraper-service-worker`
+
+### High token usage
+
+1. Use a more focused extraction prompt
+2. Reduce pages scraped (`additional_pages`)
+3. Consider using a smaller/faster model
+
+## Wonderwall Integration
+
+The scraper service is integrated with Wonderwall for job crawling:
+
+```typescript
+// In wonderwall/convex/scraperService.ts
+import { internal } from "./_generated/api";
+
+// The scrapeCareerPage action handles everything:
+// 1. Submits job to scraper service
+// 2. Polls for completion
+// 3. Returns structured job data with bot protection info
+
+const result = await ctx.runAction(
+  internal.scraperService.scrapeCareerPage,
+  { url: "https://example.com/careers" }
+);
+
+// result.jobs - array of extracted jobs
+// result.botProtection - bot protection detection info
+// result.success - whether scrape succeeded
+```
+
+Environment setup:
+```bash
+# In wonderwall
+npx convex env set SCRAPER_SERVICE_API_KEY "sk_your_api_key"
 ```
 
 ## License
