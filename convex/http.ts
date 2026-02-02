@@ -188,6 +188,62 @@ http.route({
   }),
 });
 
+// GET /api/job-status - Get job status via query param (workaround for path params)
+http.route({
+  path: "/api/job-status",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    // Authenticate
+    const auth = await authenticateRequest(ctx, request);
+    if ("error" in auth) return auth.error;
+
+    // Extract jobId from query param
+    const url = new URL(request.url);
+    const jobId = url.searchParams.get("id");
+
+    if (!jobId) {
+      return errorResponse("Missing job ID query param");
+    }
+
+    try {
+      const job = await ctx.runQuery(api.scraper.getJob, {
+        jobId: jobId as Id<"scrapeJobs">,
+      });
+
+      if (!job) {
+        return errorResponse("Job not found", 404);
+      }
+
+      // Format response
+      return jsonResponse({
+        job_id: job._id,
+        status: job.status,
+        url: job.url,
+        result: job.result?.data,
+        metadata: job.result
+          ? {
+              pages_fetched: job.result.pagesFetched,
+              tokens_used: job.result.tokensUsed,
+              duration_ms: job.result.durationMs,
+            }
+          : undefined,
+        raw_markdown: job.result?.rawMarkdown,
+        error: job.result?.error || job.lastError,
+        created_at: new Date(job.createdAt).toISOString(),
+        started_at: job.startedAt
+          ? new Date(job.startedAt).toISOString()
+          : undefined,
+        completed_at: job.completedAt
+          ? new Date(job.completedAt).toISOString()
+          : undefined,
+      });
+    } catch (error) {
+      console.error("Failed to get job:", error);
+      return errorResponse("Failed to get job", 500);
+    }
+  }),
+});
+
 // GET /api/stats - Get queue statistics
 http.route({
   path: "/api/stats",
